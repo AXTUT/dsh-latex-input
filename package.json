@@ -1,0 +1,40 @@
+{
+  "name": "dsh-latex-input",
+  "version": "0.1.3",
+  "type": "module",
+  "description": "Recognize and preview formulas in the DSH composer, choose ambiguous notation, and insert math symbols.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/AXTUT/dsh-latex-input.git"
+  },
+  "engines": {
+    "dsh": "0.2.2-rc.5"
+  },
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml",
+    "KATEX-LICENSE.txt",
+    "README.md",
+    "locale/*.json",
+    "icon.svg"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-conversation"
+      ]
+    }
+  }
+}
