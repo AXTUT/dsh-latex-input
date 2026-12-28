@@ -581,13 +581,18 @@ function createInlineMath(shadow) {
     const [draftOverride,setDraftOverride]=useState(null),[library,setLibrary]=useState(false),[tab,setTab]=useState('常用');
     const [pending,setPending]=useState(null),[cursor,setCursor]=useState(0),[choice,setChoice]=useState(0);
     const active=draftOverride??enabled;
-    const parts=useMemo(()=>active&&!draft.trimStart().startsWith('```')?runtime.DSWTInputMath.analyze(draft):[],[draft,active]);
+    // InputState.occurrences excludes native quotes. setDraft would flatten them and command chips.
+    const [quoted,setQuoted]=useState(false);
+    const protectedDraft=!!(input?.occurrences?.length||input?.claim||quoted);
+    const hasQuote=()=>!!mount.current?.closest('[data-composer-dock]')?.parentElement?.querySelector(':scope > [data-composer-card] [data-composer-quote]');
+    const locked=()=>protectedDraft||hasQuote();
+    const parts=useMemo(()=>active&&!protectedDraft&&!draft.trimStart().startsWith('```')?runtime.DSWTInputMath.analyze(draft):[],[draft,active,protectedDraft]);
     const [pasteParts,setPasteParts]=useState([]);
     const combined=useMemo(()=>{
-      if(!active)return [];
+      if(!active||protectedDraft)return [];
       const pasted=pasteParts.filter(p=>draft.slice(p.start,p.end)===p.raw);
       return [...parts.filter(p=>!pasted.some(q=>p.start<q.end&&p.end>q.start)),...pasted].sort((a,b)=>a.start-b.start);
-    },[parts,pasteParts,draft,active]);
+    },[parts,pasteParts,draft,active,protectedDraft]);
     function convert(source,regions,answers={}){
       let text=source,offset=0;
       regions.forEach((part,i)=>{
@@ -599,7 +604,7 @@ function createInlineMath(shadow) {
       return text;
     }
     function restoreOriginal(){
-      if(input?.occurrences?.length)return;
+      if(locked())return;
       let text=draft;
       for(const {start,rendered,original} of edits.current.splice(0).reverse()){
         let index=start;
@@ -617,7 +622,7 @@ function createInlineMath(shadow) {
       setPending(null);
     }
     function finish(send){
-      if(input?.occurrences?.length)return false;
+      if(locked())return false;
       if(combined.some(p=>p.choices.length>1)){setPending({source:draft,parts:combined,answers:{},send});setCursor(0);setChoice(0);return true;}
       if(!combined.length)return false;
       actions.setDraft(convert(draft,combined));setPasteParts([]);
@@ -625,7 +630,7 @@ function createInlineMath(shadow) {
     }
     function accept(index){
       if(!pending)return;
-      if(draft!==pending.source){setPending(null);return;}
+      if(locked()||draft!==pending.source){setPending(null);return;}
       const ambiguous=pending.parts.map((p,i)=>p.choices.length>1?i:-1).filter(i=>i>=0);
       const answers={...pending.answers,[ambiguous[cursor]]:index};
       if(cursor+1<ambiguous.length){setPending({...pending,answers});setCursor(cursor+1);setChoice(answers[ambiguous[cursor+1]]||0);return;}
@@ -633,8 +638,9 @@ function createInlineMath(shadow) {
       if(pending.send)queueMicrotask(()=>actions.submit());
     }
     function previous(){if(cursor>0){const indexes=pending.parts.map((p,i)=>p.choices.length>1?i:-1).filter(i=>i>=0);setCursor(cursor-1);setChoice(pending.answers[indexes[cursor-1]]||0);}}
-    latest.current={draft,combined,active,pending,cursor,choice,accept,previous,finish,toggleDraft,input,actions};
-    useEffect(()=>{if(!draft){setDraftOverride(null);setPasteParts([]);setPending(null);edits.current=[];}else if(pending&&pending.source!==draft)setPending(null);},[draft]);
+    latest.current={draft,combined,active,pending,cursor,choice,accept,previous,finish,toggleDraft,locked,actions};
+    React.useLayoutEffect(()=>{setQuoted(hasQuote());},[input?.draftRev,draft]);
+    useEffect(()=>{if(!draft){setDraftOverride(null);setPasteParts([]);setPending(null);edits.current=[];}else if(pending&&(protectedDraft||pending.source!==draft))setPending(null);},[draft,protectedDraft]);
     useEffect(()=>{
       const holder=mount.current;if(!holder)return;
       const dock=holder.closest('[data-composer-dock]');
@@ -669,7 +675,7 @@ function createInlineMath(shadow) {
         }
         const s=latest.current;
         if(!field)return;
-        if(!s.active||s.input?.occurrences?.length||codeOpen()){inline.reset(field);return;}
+        if(!s.active||s.locked()||codeOpen()){inline.reset(field);return;}
         inline.paint(s.draft,s.combined,composing);inline.layout();
       }
       function schedule(){if(!frame)frame=requestAnimationFrame(paint);}
@@ -684,11 +690,12 @@ function createInlineMath(shadow) {
           if(!event.repeat)s.toggleDraft();
           return;
         }
-        if(!s.active)return;
+        // After Tab, Enter must activate the focused button, not the editor's highlighted choice.
+        if(!s.active||event.target!==field)return;
         if(event.shiftKey||alt||event.ctrlKey||event.metaKey){
           // Keep host shortcuts in the editor, without letting an unresolved choice submit.
           const alternateSubmit=!event.shiftKey&&!alt&&event.ctrlKey!==event.metaKey;
-          if(s.pending&&event.key==='Enter'&&(alternateSubmit||holder.parentElement?.contains(event.target))){
+          if(s.pending&&event.key==='Enter'&&alternateSubmit){
             event.preventDefault();event.stopImmediatePropagation();
           }
           return;
@@ -700,7 +707,7 @@ function createInlineMath(shadow) {
             if(event.key==='ArrowLeft')s.previous();else if(event.key==='Enter'){if(!event.repeat)s.accept(s.choice);}else if(event.key==='Escape')setPending(null);else setChoice((s.choice+(event.key==='ArrowDown'?1:-1)+p.choices.length)%p.choices.length);
           }return;
         }
-        if(inside(event)&&event.key==='Enter'&&!event.repeat&&s.finish(true)){event.preventDefault();event.stopImmediatePropagation();}
+        if(event.key==='Enter'&&!event.repeat&&s.finish(true)){event.preventDefault();event.stopImmediatePropagation();}
       }
       function click(event){
         const s=latest.current;if(!s.active||codeOpen()||!card.contains(event.target))return;
@@ -709,7 +716,7 @@ function createInlineMath(shadow) {
         if(/^(发送|Send)(\b|消息|\s|$)/i.test(label)&&s.finish(true)){event.preventDefault();event.stopImmediatePropagation();}
       }
       function paste(event){
-        const s=latest.current;if(!inside(event)||!s.active||codeOpen()||s.input?.occurrences?.length)return;
+        const s=latest.current;if(!inside(event)||!s.active||codeOpen()||s.locked())return;
         const result=runtime.DSWTPasteMath.read(event.clipboardData);if(!result)return;
         const span=s.actions.captureInsertion();
         const text=result.choices?.length===1?'$'+result.choices[0]+'$':result.text;
